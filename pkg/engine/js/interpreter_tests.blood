@@ -40,6 +40,15 @@ test "loops, spread, destructuring and templates" {
     verify_script("let a=[1,...[2,3]]; let f=(...xs)=>xs[2]; `x=$${f(...a)}`", "x=3")?
 }
 
+test "dense rest copying observes the deadline" {
+    let rt = Runtime.new()?
+    defer rt.close()
+    let _ = rt.eval_script("let a=Array(3000000).fill(1)", "setup")?
+    rt.set_deadline(std.perf.now_ns() - 1)
+    assert (try rt.eval_script("[...a]", "spread")).is_err()
+    assert rt.terminated
+}
+
 test "global lexical survives GC, deadline is uncatchable" {
     let rt = Runtime.new()?
     defer rt.close()
