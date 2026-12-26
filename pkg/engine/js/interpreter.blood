@@ -601,6 +601,14 @@ priv fn dispatch(mut rt: Runtime, entry: u64) -> Value fails { Throw } {
                                     continue
                                 }
                             }
+                        } else if obj.is_object() && (rt.heap[obj.ix()] >> 32).to_u8() == CLASS_TYPED_ARRAY {
+                            let index = Value { bits: rt.heap[it.ix() + 4] }
+                            let v = if index.is_int() { typed_get_quick(rt, obj.ix(), index.ix()) } else { EMPTY }
+                            if !v.is_empty() && !v.is_undefined() {
+                                rt.heap[it.ix() + 4] = Value.uint(index.ix().to_u64() + 1).bits
+                                rt.stack[dst] = v
+                                continue
+                            }
                         }
                     }
                 }
@@ -1022,7 +1030,7 @@ priv fn slow_op(mut rt: Runtime, frame: Frame, op: u32, dst: u32, b: u32, c: u32
         SPREAD => {
             let v = rt.stack[base + b]
             let it = rt.iterate(v)?
-            while rt.step(it)? is .Some(item) { rt.array_push(x, item) }
+            append_rest(mut rt, x, it)?
             return
         }
         COPY | UNPACK => {
@@ -1293,8 +1301,8 @@ priv fn slow_op(mut rt: Runtime, frame: Frame, op: u32, dst: u32, b: u32, c: u32
                 if c == 2 {
                     let root = rt.push(out)
                     defer { rt.top = root }
-                    while rt.step(it)? is .Some(v) { rt.array_push(out, v) }
-                } else if c == 3 {
+                    append_rest(mut rt, out, it)?
+                } else if c == 3 && plain_iterator(rt, it) == 0 {
                     // An elision consumes the step but never observes result.value.
                     let result = rt.call(it.next, it.object, [])?
                     if !result.is_object() { fail rt.type_error("Iterator result must be an object") }
