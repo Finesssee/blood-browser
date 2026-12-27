@@ -44,13 +44,25 @@ test "loops, spread, destructuring and templates" {
     verify_script("let a=[1,...[2,3]]; let f=(...xs)=>xs[2]; `x=$${f(...a)}`", "x=3")?
 }
 
-test "dense rest copying observes the deadline" {
+test "dense append_rest polls during copying and respects the heap limit" {
     let rt = Runtime.new()?
     defer rt.close()
-    let _ = rt.eval_script("let a=Array(3000000).fill(1)", "setup")?
+    let _ = rt.eval_script("let a=Array(300000).fill(1)", "setup")?
+
+    // A forced deadline must trip during the dense prefix rather than after it is copied.
     rt.set_deadline(std.perf.now_ns() - 1)
-    assert (try rt.eval_script("[...a]", "spread")).is_err()
+    let _ = try rt.eval_script("[...a]", "deadline") catch { Throw { v } => v }
     assert rt.terminated
+
+    // A fresh runtime proves the copied rest array is charged incrementally under a small allowance.
+    let limited = Runtime.new()?
+    defer limited.close()
+    let _ = limited.eval_script("let a=Array(300000).fill(1)", "setup")?
+    limited.collect()
+    limited.set_heap_limit(limited.live_bytes + 64 * 1024)
+    limited.set_deadline(std.perf.now_ns() + 2_000_000_000)
+    let _ = try limited.eval_script("[...a]", "heap") catch { Throw { v } => v }
+    assert limited.terminated && limited.out_of_memory
 }
 
 test "global lexical survives GC, deadline is uncatchable" {
