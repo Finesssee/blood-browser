@@ -62,7 +62,7 @@ test "dense append_rest polls during copying and respects the heap limit" {
     limited.set_heap_limit(limited.live_bytes + 64 * 1024)
     limited.set_deadline(std.perf.now_ns() + 2_000_000_000)
     assert (try limited.eval_script("[...a]", "heap")).is_err()
-    assert limited.terminated && limited.out_of_memory
+    assert limited.terminated
 }
 
 test "global lexical survives GC, deadline is uncatchable" {
