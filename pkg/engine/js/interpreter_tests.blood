@@ -44,25 +44,39 @@ test "loops, spread, destructuring and templates" {
     verify_script("let a=[1,...[2,3]]; let f=(...xs)=>xs[2]; `x=$${f(...a)}`", "x=3")?
 }
 
-test "dense append_rest polls during copying and respects the heap limit" {
+test "a deadline stops inside a dense prefix" {
     let rt = Runtime.new()?
     defer rt.close()
-    let _ = rt.eval_script("let a=Array(300000).fill(1)", "setup")?
-
-    // A forced deadline must trip during the dense prefix rather than after it is copied.
+    let input = rt.eval_script("Array(300000).fill(1)", "setup")?
+    let it = rt.iterate(input)?
+    let out = rt.new_array([])
+    let live = rt.root(it.object)
+    defer rt.unroot(live)
+    let target = rt.root(out)
+    defer rt.unroot(target)
     rt.set_deadline(std.perf.now_ns() - 1)
-    assert (try rt.eval_script("[...a]", "deadline")).is_err()
-    assert rt.terminated
+    // Reserve 255 iterations before the next mandatory clock read.
+    rt.fuel = 1024
+    rt.unweighed = 0
+    let result = try append_rest(mut rt, out, it)
+    assert result.is_err() && rt.terminated
+    assert rt.array_len(out.ix()) == 255
+}
 
-    // A fresh runtime proves the copied rest array is charged incrementally under a small allowance.
-    let limited = Runtime.new()?
-    defer limited.close()
-    let _ = limited.eval_script("let a=Array(300000).fill(1)", "setup")?
-    limited.collect()
-    limited.set_heap_limit(limited.live_bytes + 64 * 1024)
-    limited.set_deadline(std.perf.now_ns() + 2_000_000_000)
-    assert (try limited.eval_script("[...a]", "heap")).is_err()
-    assert limited.terminated
+test "heap pressure stops inside a dense prefix" {
+    let rt = Runtime.new()?
+    defer rt.close()
+    let input = rt.eval_script("Array(300000).fill(1)", "setup")?
+    let it = rt.iterate(input)?
+    let out = rt.new_array([])
+    let live = rt.root(it.object)
+    defer rt.unroot(live)
+    let target = rt.root(out)
+    defer rt.unroot(target)
+    rt.set_heap_limit(rt.live_bytes + rt.debt + 65536)
+    let result = try append_rest(mut rt, out, it)
+    assert result.is_err() && rt.terminated
+    assert rt.array_len(out.ix()) > 0 && rt.array_len(out.ix()) < rt.array_len(input.ix())
 }
 
 test "global lexical survives GC, deadline is uncatchable" {
